@@ -8,6 +8,7 @@
  */
 
 #include <sbi/riscv_locks.h>
+#include <sbi/sbi_bitops.h>
 #include <sbi/sbi_error.h>
 #include <sbi/sbi_heap.h>
 #include <sbi/sbi_list.h>
@@ -20,28 +21,31 @@
 /* Number of heap nodes to allocate at once */
 #define HEAP_NODE_BATCH_SIZE		8
 
+/* Size in bytes of a batch of heap nodes */
+#define HEAP_NODE_BATCH_TOTAL_SIZE	(HEAP_NODE_BATCH_SIZE * sizeof(struct heap_node))
+
 struct heap_node {
 	struct sbi_dlist head;
 	unsigned long addr;
 	unsigned long size;
 };
 
+_Static_assert(HEAP_NODE_BATCH_TOTAL_SIZE % HEAP_ALLOC_ALIGN == 0,
+		"Allocating nodes must maintain heap alignment");
+
 struct sbi_heap_control {
 	spinlock_t lock;
-	unsigned long base;
-	unsigned long size;
-	unsigned long resv;
-	struct sbi_dlist free_node_list;
-	struct sbi_dlist free_space_list;
-	struct sbi_dlist used_space_list;
-	struct heap_node init_free_space_node;
+	unsigned long size GUARDED_BY(&lock);
+	unsigned long resv GUARDED_BY(&lock);
+	struct sbi_dlist free_node_list GUARDED_BY(&lock);
+	struct sbi_dlist free_space_list GUARDED_BY(&lock);
+	struct sbi_dlist used_space_list GUARDED_BY(&lock);
 };
 
 struct sbi_heap_control global_hpctrl;
 
-static bool alloc_nodes(struct sbi_heap_control *hpctrl)
+static bool alloc_nodes(struct sbi_heap_control *hpctrl) MUST_HOLD(&hpctrl->lock)
 {
-	size_t size = HEAP_NODE_BATCH_SIZE * sizeof(struct heap_node);
 	struct heap_node *n, *new = NULL;
 
 	/* alloc_with_align() requires at most two free nodes */
@@ -49,8 +53,8 @@ static bool alloc_nodes(struct sbi_heap_control *hpctrl)
 		return true;
 
 	sbi_list_for_each_entry_reverse(n, &hpctrl->free_space_list, head) {
-		if (n->size >= size) {
-			n->size -= size;
+		if (n->size >= HEAP_NODE_BATCH_TOTAL_SIZE) {
+			n->size -= HEAP_NODE_BATCH_TOTAL_SIZE;
 			if (!n->size) {
 				sbi_list_del(&n->head);
 				sbi_list_add_tail(&n->head, &hpctrl->free_node_list);
@@ -64,13 +68,14 @@ static bool alloc_nodes(struct sbi_heap_control *hpctrl)
 
 	for (size_t i = 0; i < HEAP_NODE_BATCH_SIZE; i++)
 		sbi_list_add_tail(&new[i].head, &hpctrl->free_node_list);
-	hpctrl->resv += size;
+	hpctrl->resv += HEAP_NODE_BATCH_TOTAL_SIZE;
 
 	return true;
 }
 
-static void *alloc_with_align(struct sbi_heap_control *hpctrl,
-			      size_t align, size_t size)
+static void *alloc_with_align(struct sbi_heap_control *hpctrl, size_t align,
+			      size_t size)
+	MUST_NOT_HOLD(&hpctrl->lock)
 {
 	void *ret = NULL;
 	struct heap_node *n, *np;
@@ -216,69 +221,94 @@ void sbi_free_from(struct sbi_heap_control *hpctrl, void *ptr)
 	spin_unlock(&hpctrl->lock);
 }
 
-unsigned long sbi_heap_free_space_from(struct sbi_heap_control *hpctrl)
+void sbi_heap_get_info(struct sbi_heap_control *hpctrl, struct sbi_heap_info *info)
+	MUST_NOT_HOLD(&hpctrl->lock)
 {
+	unsigned long free = 0;
 	struct heap_node *n;
-	unsigned long ret = 0;
 
 	spin_lock(&hpctrl->lock);
+
 	sbi_list_for_each_entry(n, &hpctrl->free_space_list, head)
-		ret += n->size;
+		free += n->size;
+
+	info->size = hpctrl->size;
+	info->resv = hpctrl->resv;
+	info->used = hpctrl->size - hpctrl->resv - free;
+	info->free = free;
+
 	spin_unlock(&hpctrl->lock);
-
-	return ret;
 }
 
-unsigned long sbi_heap_used_space_from(struct sbi_heap_control *hpctrl)
+int sbi_heap_grow(struct sbi_heap_control *hpctrl, unsigned long base, unsigned long size)
+	MUST_NOT_HOLD(&hpctrl->lock)
 {
-	return hpctrl->size - hpctrl->resv - sbi_heap_free_space();
-}
-
-unsigned long sbi_heap_reserved_space_from(struct sbi_heap_control *hpctrl)
-{
-	return hpctrl->resv;
-}
-
-int sbi_heap_init_new(struct sbi_heap_control *hpctrl, unsigned long base,
-		       unsigned long size)
-{
+	unsigned long end, unaligned_size = size;
 	struct heap_node *n;
 
-	/* Initialize heap control */
+	/* Allocate a batch of nodes up front to bootstrap the lists */
+	end = (base + size - HEAP_NODE_BATCH_TOTAL_SIZE) & -HEAP_ALLOC_ALIGN;
+	base = BIT_ALIGN(base, HEAP_ALLOC_ALIGN);
+	size = end - base;
+	if (base > end)
+		return SBI_EINVAL;
+
+	/* Use the first node from the batch for the added free space */
+	n = (struct heap_node *)end;
+	n->addr = base;
+	n->size = size;
+
+	spin_lock(&hpctrl->lock);
+
+	sbi_list_add_tail(&n->head, &hpctrl->free_space_list);
+
+	/* ...and record the remainder of the batch as free nodes */
+	for (size_t i = 1; i < HEAP_NODE_BATCH_SIZE; i++)
+		sbi_list_add_tail(&n[i].head, &hpctrl->free_node_list);
+
+	hpctrl->size += unaligned_size;
+	hpctrl->resv += unaligned_size - size;
+
+	spin_unlock(&hpctrl->lock);
+
+	return SBI_OK;
+}
+
+static void sbi_heap_init_new(struct sbi_heap_control *hpctrl)
+	NO_THREAD_SAFETY_ANALYSIS
+{
 	SPIN_LOCK_INIT(hpctrl->lock);
-	hpctrl->base = base;
-	hpctrl->size = size;
-	hpctrl->resv = 0;
 	SBI_INIT_LIST_HEAD(&hpctrl->free_node_list);
 	SBI_INIT_LIST_HEAD(&hpctrl->free_space_list);
 	SBI_INIT_LIST_HEAD(&hpctrl->used_space_list);
-
-	/* Prepare free space list */
-	n = &hpctrl->init_free_space_node;
-	n->addr = base;
-	n->size = size;
-	sbi_list_add_tail(&n->head, &hpctrl->free_space_list);
-
-	return 0;
 }
 
 int sbi_heap_init(struct sbi_scratch *scratch)
 {
 	/* Sanity checks on heap offset and size */
 	if (!scratch->fw_heap_size ||
-	    (scratch->fw_heap_size & (HEAP_BASE_ALIGN - 1)) ||
 	    (scratch->fw_heap_offset < scratch->fw_rw_offset) ||
-	    (scratch->fw_size < (scratch->fw_heap_offset + scratch->fw_heap_size)) ||
-	    (scratch->fw_heap_offset & (HEAP_BASE_ALIGN - 1)))
+	    (scratch->fw_size < (scratch->fw_heap_offset + scratch->fw_heap_size)))
 		return SBI_EINVAL;
 
-	return sbi_heap_init_new(&global_hpctrl,
-				  scratch->fw_start + scratch->fw_heap_offset,
-				  scratch->fw_heap_size);
+	sbi_heap_init_new(&global_hpctrl);
+
+	return sbi_heap_grow(&global_hpctrl,
+			     scratch->fw_start + scratch->fw_heap_offset,
+			     scratch->fw_heap_size);
 }
 
 int sbi_heap_alloc_new(struct sbi_heap_control **hpctrl)
 {
-	*hpctrl = sbi_calloc(1, sizeof(struct sbi_heap_control));
-	return 0;
+	struct sbi_heap_control *heap;
+
+	heap = sbi_zalloc(sizeof(*heap));
+	if (!heap)
+		return SBI_ENOMEM;
+
+	sbi_heap_init_new(heap);
+
+	*hpctrl = heap;
+
+	return SBI_OK;
 }

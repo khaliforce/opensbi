@@ -33,9 +33,9 @@ union sbi_unpriv_data {
 	type sbi_load_##type(const type *addr,                                \
 			     struct sbi_trap_info *trap)                      \
 	{                                                                     \
+		register ulong mtvec = sbi_hart_expected_trap_addr();         \
 		register ulong tinfo asm("a3") = (ulong)trap;                 \
 		register ulong mstatus = 0;                                   \
-		register ulong mtvec = (ulong)sbi_hart_expected_trap;         \
 		type ret = 0;                                                 \
 		trap->cause = 0;                                              \
 		asm volatile(                                                 \
@@ -58,9 +58,9 @@ union sbi_unpriv_data {
 	void sbi_store_##type(type *addr, type val,                           \
 			      struct sbi_trap_info *trap)                     \
 	{                                                                     \
+		register ulong mtvec = sbi_hart_expected_trap_addr();         \
 		register ulong tinfo asm("a3") = (ulong)trap;                 \
 		register ulong mstatus = 0;                                   \
-		register ulong mtvec = (ulong)sbi_hart_expected_trap;         \
 		trap->cause = 0;                                              \
 		asm volatile(                                                 \
 			"csrrw %[mtvec], " STR(CSR_MTVEC) ", %[mtvec]\n"      \
@@ -207,12 +207,14 @@ ulong sbi_get_insn(ulong mepc, struct sbi_trap_info *trap)
 	register ulong tinfo asm("a3");
 	register ulong ttmp asm("a4");
 	register ulong mstatus = 0;
-	register ulong mtvec = (ulong)sbi_hart_expected_trap;
+	register ulong mtvec = sbi_hart_expected_trap_addr();
 	ulong insn = 0;
 
 	trap->cause = 0;
 
 	asm volatile(
+	    ".option push\n"
+	    ".option norvc\n"
 	    "add %[tinfo], %[taddr], zero\n"
 	    "csrrw %[mtvec], " STR(CSR_MTVEC) ", %[mtvec]\n"
 	    "csrrs %[mstatus], " STR(CSR_MSTATUS) ", %[mprv]\n"
@@ -224,10 +226,11 @@ ulong sbi_get_insn(ulong mepc, struct sbi_trap_info *trap)
 	    "sll %[ttmp], %[ttmp], 16\n"
 	    "add %[insn], %[insn], %[ttmp]\n"
 	    "2: csrw " STR(CSR_MSTATUS) ", %[mstatus]\n"
-	    "csrw " STR(CSR_MTVEC) ", %[mtvec]"
+	    "csrw " STR(CSR_MTVEC) ", %[mtvec]\n"
+	    ".option pop\n"
 	    : [mstatus] "+&r"(mstatus), [mtvec] "+&r"(mtvec),
 	      [tinfo] "+&r"(tinfo), [ttmp] "+&r"(ttmp),
-	      [insn] "=&r"(insn)
+	      [insn] "+&r"(insn)
 	    : [mprv] "r"(MSTATUS_MPRV | MSTATUS_MXR),
 	      [taddr] "r"((ulong)trap), [addr] "r"(mepc)
 	    : "memory");

@@ -5,6 +5,7 @@
  */
 
 #include <platform_override.h>
+#include <sbi_utils/fdt/fdt_cpu.h>
 #include <sbi_utils/fdt/fdt_helper.h>
 #include <sbi_utils/fdt/fdt_fixup.h>
 #include <sbi_utils/ipi/aclint_mswi.h>
@@ -60,9 +61,8 @@ static struct aclint_mtimer_data mtimer = {
 static int ariane_early_init(bool cold_boot)
 {
 	const void *fdt;
-	struct plic_data plic_data = plic;
-	unsigned long aclint_freq;
 	uint64_t clint_addr;
+	u32 aclint_freq;
 	int rc;
 
 	if (!cold_boot)
@@ -74,8 +74,8 @@ static int ariane_early_init(bool cold_boot)
 
 	fdt = fdt_get_address();
 
-	rc = fdt_parse_timebase_frequency(fdt, &aclint_freq);
-	if (!rc)
+	aclint_freq = fdt_cpu_get_timebase_frequency();
+	if (aclint_freq)
 		mtimer.mtime_freq = aclint_freq;
 
 	rc = fdt_parse_compat_addr(fdt, &clint_addr, "riscv,clint0");
@@ -87,9 +87,12 @@ static int ariane_early_init(bool cold_boot)
 				       ACLINT_DEFAULT_MTIMECMP_OFFSET;
 	}
 
-	rc = fdt_parse_plic(fdt, &plic_data, "riscv,plic0");
-	if (!rc)
-		plic = plic_data;
+	/*
+	 * struct plic_data ends with a flexible array member, so it must
+	 * not be copied to or from a local variable. fdt_parse_plic() leaves
+	 * the defaults untouched when it fails.
+	 */
+	fdt_parse_plic(fdt, &plic, "riscv,plic0");
 
 	return aclint_mswi_cold_init(&mswi);
 }

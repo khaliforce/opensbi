@@ -8,20 +8,29 @@
  *   Sunil V L <sunilvl@oss.qualcomm.com>
  */
 
-#include <sbi_utils/mpxy/fdt_mpxy_rpmi_mbox.h>
+#include <sbi/sbi_domain.h>
+#include <sbi_utils/mpxy/fdt_mpxy.h>
+#include <sbi_utils/mpxy/fdt_mpxy_rpmi.h>
 #include <sbi_utils/mailbox/rpmi_mailbox.h>
 
 static struct rpmi_mm_get_attributes_rsp rsp;
 
 static struct mpxy_rpmi_service_data mm_srvcdata[] = {
 	[0] = {
+		.id = RPMI_MM_SRV_ENABLE_NOTIFICATION,
+		.min_tx_len = sizeof(struct rpmi_enable_notification_req),
+		.max_tx_len = sizeof(struct rpmi_enable_notification_req),
+		.min_rx_len = sizeof(struct rpmi_enable_notification_resp),
+		.max_rx_len = sizeof(struct rpmi_enable_notification_resp),
+	},
+	[1] = {
 		.id = RPMI_MM_SRV_GET_ATTRIBUTES,
 		.min_tx_len = 0,
 		.max_tx_len = 0,
 		.min_rx_len = sizeof(struct rpmi_mm_get_attributes_rsp),
 		.max_rx_len = sizeof(struct rpmi_mm_get_attributes_rsp),
 	},
-	[1] = {
+	[2] = {
 		.id = RPMI_MM_SRV_COMMUNICATE,
 		.min_tx_len = sizeof(struct rpmi_mm_communicate_req),
 		.max_tx_len = sizeof(struct rpmi_mm_communicate_req),
@@ -31,7 +40,8 @@ static struct mpxy_rpmi_service_data mm_srvcdata[] = {
 };
 
 static int mpxy_rpmi_mm_setup(void **context, struct mbox_chan *chan,
-			      const struct mpxy_rpmi_mbox_data *data)
+			      struct sbi_domain *dom,
+			      const struct mpxy_rpmi_data *data)
 {
 	unsigned long mm_region_addr = 0;
 	unsigned long mm_region_size = 0;
@@ -55,9 +65,8 @@ static int mpxy_rpmi_mm_setup(void **context, struct mbox_chan *chan,
 	mm_region_size = rsp.mma.shmem_size;
 	mm_region_flags = SBI_DOMAIN_MEMREGION_SHARED_SURW_MRW;
 
-	rc = sbi_domain_root_add_memrange(mm_region_addr, mm_region_size,
-					  PAGE_SIZE, mm_region_flags);
-	return rc;
+	return sbi_domain_add_memrange(dom, mm_region_addr, mm_region_size,
+				       PAGE_SIZE, mm_region_flags);
 }
 
 static int mpxy_rpmi_mm_xfer(void *context, struct mbox_chan *chan,
@@ -92,7 +101,7 @@ static int mpxy_rpmi_mm_xfer(void *context, struct mbox_chan *chan,
 	return rc;
 }
 
-static const struct mpxy_rpmi_mbox_data mm_data = {
+static const struct mpxy_rpmi_data mm_data = {
 	.servicegrp_id = RPMI_SRVGRP_MANAGEMENT_MODE,
 	.num_services = RPMI_MM_SRV_MAX_COUNT,
 	.service_data = mm_srvcdata,
@@ -112,5 +121,5 @@ static const struct fdt_match mm_match[] = {
 const struct fdt_driver fdt_mpxy_rpmi_mm = {
 	.experimental = true,
 	.match_table = mm_match,
-	.init = mpxy_rpmi_mbox_init,
+	.init = fdt_mpxy_rpmi_init,
 };

@@ -225,6 +225,8 @@ enum rpmi_servicegroup_id {
 	RPMI_SRVGRP_DEVICE_POWER = 0x0009,
 	RPMI_SRVGRP_PERFORMANCE = 0x0000A,
 	RPMI_SRVGRP_MANAGEMENT_MODE = 0x000B,
+	RPMI_SRVGRP_REQFWD = 0x000D,
+	RPMI_SRVGRP_LOGGING = 0x000E,
 	RPMI_SRVGRP_ID_MAX_COUNT,
 
 	/* Reserved range for service groups */
@@ -391,7 +393,7 @@ enum rpmi_sysrst_reset_type {
 	RPMI_SYSRST_TYPE_MAX,
 };
 
-#define RPMI_SYSRST_ATTRS_FLAGS_RESETTYPE_POS		(1)
+#define RPMI_SYSRST_ATTRS_FLAGS_RESETTYPE_POS		(0)
 #define RPMI_SYSRST_ATTRS_FLAGS_RESETTYPE_MASK		\
 			(1U << RPMI_SYSRST_ATTRS_FLAGS_RESETTYPE_POS)
 
@@ -538,8 +540,8 @@ enum rpmi_cppc_service_id {
 };
 
 struct rpmi_cppc_probe_req {
-	u32 hart_id;
 	u32 reg_id;
+	u32 hart_id;
 };
 
 struct rpmi_cppc_probe_resp {
@@ -548,8 +550,8 @@ struct rpmi_cppc_probe_resp {
 };
 
 struct rpmi_cppc_read_reg_req {
-	u32 hart_id;
 	u32 reg_id;
+	u32 hart_id;
 };
 
 struct rpmi_cppc_read_reg_resp {
@@ -559,8 +561,8 @@ struct rpmi_cppc_read_reg_resp {
 };
 
 struct rpmi_cppc_write_reg_req {
-	u32 hart_id;
 	u32 reg_id;
+	u32 hart_id;
 	u32 data_lo;
 	u32 data_hi;
 };
@@ -1043,6 +1045,44 @@ struct rpmi_mm_communicate_req {
 struct rpmi_mm_communicate_rsp {
 	s32 status;
 	u32 mm_comm_retdata_size;
+};
+
+/** RPMI LOGGING ServiceGroup Service IDs */
+enum rpmi_logging_service_id {
+	RPMI_LOGGING_SRV_ENABLE_NOTIFICATION = 0x01,
+	RPMI_LOGGING_SRV_LOG_DATA = 0x02,
+	RPMI_LOGGING_SRV_MAX_COUNT,
+};
+
+struct rpmi_logging_log_data_req {
+	u32 type;
+	u32 num_dwords;
+#define MAX_LOGGING_DLEN  ((RPMI_MSG_DATA_SIZE(RPMI_SLOT_SIZE_MIN) - (sizeof(u32) * 2)) / sizeof(u32))
+	u32 data[MAX_LOGGING_DLEN];
+};
+
+struct rpmi_logging_log_data_resp {
+	s32 status;
+};
+
+/** RPMI REQUEST_FORWARD ServiceGroup Service IDs */
+enum rpmi_request_forward_service_id {
+	REQFWD_ENABLE_NOTIFICATION = 0x01,
+	REQFWD_RETRIEVE_CURRENT_MESSAGE = 0x02,
+	REQFWD_COMPLETE_CURRENT_MESSAGE,
+};
+
+struct rpmi_request_forward_resp {
+	u32 status;
+	u32 remaining;
+	u32 returned;
+	u8 data[];
+};
+
+/** RPMI MM ServiceGroup Communicate response struct */
+struct rpmi_request_complete_resp {
+	u32 status;
+	u32 num_of_messages;
 };
 
 #endif /* !__RPMI_MSGPROT_H__ */

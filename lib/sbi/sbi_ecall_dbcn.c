@@ -22,6 +22,7 @@ static int sbi_ecall_dbcn_handler(unsigned long extid, unsigned long funcid,
 {
 	ulong smode = (csr_read(CSR_MSTATUS) & MSTATUS_MPP) >>
 			MSTATUS_MPP_SHIFT;
+	unsigned long access_flags;
 
 	switch (funcid) {
 	case SBI_EXT_DBCN_CONSOLE_WRITE:
@@ -42,16 +43,19 @@ static int sbi_ecall_dbcn_handler(unsigned long extid, unsigned long funcid,
 		if (regs->a2)
 			return SBI_ERR_FAILED;
 
+		access_flags = (funcid == SBI_EXT_DBCN_CONSOLE_WRITE) ?
+				SBI_DOMAIN_READ : SBI_DOMAIN_WRITE;
 		if (!sbi_domain_check_addr_range(sbi_domain_thishart_ptr(),
-					regs->a1, regs->a0, smode,
-					SBI_DOMAIN_READ|SBI_DOMAIN_WRITE))
+						 regs->a1, regs->a0, smode,
+						 access_flags))
 			return SBI_ERR_INVALID_PARAM;
-		sbi_hart_protection_map_range(regs->a1, regs->a0);
+		if (sbi_hart_protection_temp_map_range(regs->a1, regs->a0))
+			return SBI_ERR_INVALID_PARAM;
 		if (funcid == SBI_EXT_DBCN_CONSOLE_WRITE)
 			out->value = sbi_nputs((const char *)regs->a1, regs->a0);
 		else
 			out->value = sbi_ngets((char *)regs->a1, regs->a0);
-		sbi_hart_protection_unmap_range(regs->a1, regs->a0);
+		sbi_hart_protection_temp_unmap_range(regs->a1, regs->a0);
 		return 0;
 	case SBI_EXT_DBCN_CONSOLE_WRITE_BYTE:
 		sbi_putc(regs->a0);

@@ -15,11 +15,16 @@
 /* Opaque declaration of heap control struct */
 struct sbi_heap_control;
 
+/** A snapshot of information about a heap's size and usage */
+struct sbi_heap_info {
+	unsigned long size;
+	unsigned long resv;
+	unsigned long used;
+	unsigned long free;
+};
+
 /* Global heap control structure */
 extern struct sbi_heap_control global_hpctrl;
-
-/* Alignment of heap base address and size */
-#define HEAP_BASE_ALIGN			1024
 
 struct sbi_scratch;
 
@@ -68,34 +73,15 @@ static inline void sbi_free(void *ptr)
 	return sbi_free_from(&global_hpctrl, ptr);
 }
 
-/** Amount (in bytes) of free space in the heap area */
-unsigned long sbi_heap_free_space_from(struct sbi_heap_control *hpctrl);
+/** Get size and usage information for a given heap area */
+void sbi_heap_get_info(struct sbi_heap_control *hpctrl, struct sbi_heap_info *info);
 
-static inline unsigned long sbi_heap_free_space(void)
-{
-	return sbi_heap_free_space_from(&global_hpctrl);
-}
-
-/** Amount (in bytes) of used space in the heap area */
-unsigned long sbi_heap_used_space_from(struct sbi_heap_control *hpctrl);
-
-static inline unsigned long sbi_heap_used_space(void)
-{
-	return sbi_heap_used_space_from(&global_hpctrl);
-}
-
-/** Amount (in bytes) of reserved space in the heap area */
-unsigned long sbi_heap_reserved_space_from(struct sbi_heap_control *hpctrl);
-
-static inline unsigned long sbi_heap_reserved_space(void)
-{
-	return sbi_heap_reserved_space_from(&global_hpctrl);
-}
+/** Add memory to a heap area */
+int sbi_heap_grow(struct sbi_heap_control *hpctrl, unsigned long base, unsigned long size);
 
 /** Initialize heap area */
 int sbi_heap_init(struct sbi_scratch *scratch);
-int sbi_heap_init_new(struct sbi_heap_control *hpctrl, unsigned long base,
-		       unsigned long size);
+
 int sbi_heap_alloc_new(struct sbi_heap_control **hpctrl);
 
 #endif

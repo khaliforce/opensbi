@@ -35,8 +35,6 @@ SECTIONS
 
 	/* End of the code sections */
 
-	. = ALIGN(0x1000); /* Ensure next section is page aligned */
-
 	/* Beginning of the read-only data sections */
 
 	.rodata :
@@ -66,7 +64,11 @@ SECTIONS
 		PROVIDE(_data_end = .);
 	}
 
-	. = ALIGN(0x1000); /* Ensure next section is page aligned */
+	.rela.dyn : {
+		PROVIDE(__rela_dyn_start = .);
+		*(.rela*)
+		PROVIDE(__rela_dyn_end = .);
+	}
 
 	.bss :
 	{
@@ -82,4 +84,13 @@ SECTIONS
 	. = ALIGN(0x1000); /* Need this to create proper sections */
 
 	PROVIDE(_payload_end = .);
+
+	/DISCARD/ :
+	{
+		*(.dynamic .dynstr .dynsym)
+	}
+
+	/* ld.bfd always adds _GLOBAL_OFFSET_TABLE_, or this would be zero. */
+	ASSERT((SIZEOF(.got) <= 8),
+		"Firmware should not have a GOT. Use `lla` instead of `la` in assembly.")
 }

@@ -62,8 +62,11 @@ enum sbi_platform_features {
 	/** Platform has fault delegation support */
 	SBI_PLATFORM_HAS_MFAULTS_DELEGATION = (1 << 1),
 
+	/** Platform uses a fixed or mtvec-based RNMI vector */
+	SBI_PLATFORM_HAS_FIXED_SMRNMI_VECTOR = (1 << 2),
+
 	/** Last index of Platform features*/
-	SBI_PLATFORM_HAS_LAST_FEATURE = SBI_PLATFORM_HAS_MFAULTS_DELEGATION,
+	SBI_PLATFORM_HAS_LAST_FEATURE = SBI_PLATFORM_HAS_FIXED_SMRNMI_VECTOR,
 };
 
 /** Default feature set for a platform */
@@ -154,12 +157,16 @@ struct sbi_platform_operations {
 	/** platform specific pmp disable on current HART */
 	void (*pmp_disable)(unsigned int n);
 
-	/** platform specific Smrnmi handlers init on current HART */
-	void (*smrnmi_handlers_init)(void (*rnmi_handler)(void),
+	/** platform specific Smrnmi handlers init on current HART.
+	 *  May be called more than once on the same HART (e.g. once
+	 *  during boot feature detection and again during hart
+	 *  re-init), so it must be safe to call repeatedly.
+	 *  Returns SBI_OK on success, error code otherwise. */
+	int (*smrnmi_handlers_init)(void (*rnmi_handler)(void),
 			void (*rnme_handler)(void));
 
 	/** platform specific Smrnmi NMI handler.
-	 *  Returns SBI_SUCCESS on success, error code if NMI cannot be handled. */
+	 *  Returns SBI_OK on success, error code if NMI cannot be handled. */
 	int (*rnmi_handler)(struct sbi_trap_context *tcntx);
 };
 
@@ -245,6 +252,10 @@ assert_member_offset(struct sbi_platform, cbom_block_size, SBI_PLATFORM_CBOM_BLO
 /** Check whether the platform supports fault delegation */
 #define sbi_platform_has_mfaults_delegation(__p) \
 	((__p)->features & SBI_PLATFORM_HAS_MFAULTS_DELEGATION)
+
+/** Check whether the platform uses a fixed/mtvec-based RNMI vector */
+#define sbi_platform_has_fixed_smrnmi_vector(__p) \
+	((__p)->features & SBI_PLATFORM_HAS_FIXED_SMRNMI_VECTOR)
 
 /**
  * Get the platform features in string format

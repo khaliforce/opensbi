@@ -10,7 +10,6 @@
 #include <libfdt.h>
 #include <platform_override.h>
 #include <sbi/riscv_asm.h>
-#include <sbi/sbi_bitops.h>
 #include <sbi/sbi_hartmask.h>
 #include <sbi/sbi_heap.h>
 #include <sbi/sbi_platform.h>
@@ -18,6 +17,7 @@
 #include <sbi/sbi_system.h>
 #include <sbi/sbi_tlb.h>
 #include <sbi_utils/cache/fdt_cmo_helper.h>
+#include <sbi_utils/fdt/fdt_cpu.h>
 #include <sbi_utils/fdt/fdt_domain.h>
 #include <sbi_utils/fdt/fdt_driver.h>
 #include <sbi_utils/fdt/fdt_fixup.h>
@@ -42,7 +42,7 @@ static u32 fw_platform_calculate_heap_size(u32 hart_count)
 	/* For TLB fifo */
 	heap_size += SBI_TLB_INFO_SIZE * (hart_count) * (hart_count);
 
-	return BIT_ALIGN(heap_size, HEAP_BASE_ALIGN);
+	return heap_size;
 }
 
 static u32 fw_platform_get_heap_size(const void *fdt, u32 hart_count)
@@ -61,7 +61,7 @@ static u32 fw_platform_get_heap_size(const void *fdt, u32 hart_count)
 
 	val = (fdt32_t *)fdt_getprop(fdt, config_offset, "heap-size", &len);
 	if (len > 0 && val)
-		return BIT_ALIGN(fdt32_to_cpu(*val), HEAP_BASE_ALIGN);
+		return fdt32_to_cpu(*val);
 
 default_config:
 	return fw_platform_calculate_heap_size(hart_count);
@@ -255,11 +255,18 @@ int generic_final_init(bool cold_boot)
 
 int generic_extensions_init(bool cold_boot)
 {
+	const void *fdt = fdt_get_address();
+	int rc;
+
 	if (!cold_boot)
 		return 0;
 
+	rc = fdt_cpu_init(fdt);
+	if (rc)
+		return rc;
+
 	/* Parse the ISA string from FDT and enable the listed extensions */
-	return fdt_parse_isa_extensions_all_harts(fdt_get_address());
+	return fdt_parse_isa_extensions_all_harts(fdt);
 }
 
 int generic_domains_init(void)

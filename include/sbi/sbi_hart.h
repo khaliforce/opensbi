@@ -10,8 +10,10 @@
 #ifndef __SBI_HART_H__
 #define __SBI_HART_H__
 
+#include <sbi/riscv_barrier.h>
 #include <sbi/sbi_types.h>
 #include <sbi/sbi_bitops.h>
+#include <sbi/sbi_scratch.h>
 
 /** Possible privileged specification versions of a hart */
 enum sbi_hart_priv_versions {
@@ -95,6 +97,16 @@ enum sbi_hart_extensions {
 	SBI_HART_EXT_F,
 	/** Hart has D extension */
 	SBI_HART_EXT_D,
+	/** Hart has Smwid extension */
+	SBI_HART_EXT_SMWID,
+	/** Hart has Smlwid extension */
+	SBI_HART_EXT_SMLWID,
+	/** Hart has Smlwidlist extension */
+	SBI_HART_EXT_SMLWIDLIST,
+	/** Hart has Smwiddeleg extension */
+	SBI_HART_EXT_SMWIDDELEG,
+	/** Hart has Sswid extension */
+	SBI_HART_EXT_SSWID,
 
 	/** Maximum index of Hart extension */
 	SBI_HART_EXT_MAX,
@@ -125,6 +137,12 @@ struct sbi_hart_features {
 	unsigned int pmp_log2gran;
 	unsigned int mhpm_mask;
 	unsigned int mhpm_bits;
+	unsigned long expected_trap;
+	u32 pmwid;
+	u64 pmwidlist;
+	u64 pmlwidlist;
+	bool has_pmwid;
+	bool has_pmlwidlist;
 };
 
 extern unsigned long hart_features_offset;
@@ -135,7 +153,25 @@ struct sbi_scratch;
 int sbi_hart_reinit(struct sbi_scratch *scratch);
 int sbi_hart_init(struct sbi_scratch *scratch, bool cold_boot);
 
-extern void (*sbi_hart_expected_trap)(void);
+extern void __sbi_expected_trap(void);
+extern void __sbi_expected_trap_hext(void);
+
+/*
+ * Keep the load free of function calls, including stack-protector code.
+ * Early CSR probes can use the non-H handler before hart features are ready.
+ */
+#define sbi_hart_expected_trap_addr()					\
+({									\
+	unsigned long __offset = __smp_load_acquire(&hart_features_offset); \
+	unsigned long __addr = (unsigned long)&__sbi_expected_trap;		\
+	if (__offset) {							\
+		struct sbi_hart_features *__features =			\
+			sbi_scratch_thishart_offset_ptr(__offset);	\
+		if (__features->expected_trap)				\
+			__addr = __features->expected_trap;		\
+	}								\
+	__addr;								\
+})
 
 unsigned int sbi_hart_mhpm_mask(struct sbi_scratch *scratch);
 void sbi_hart_delegation_dump(struct sbi_scratch *scratch,

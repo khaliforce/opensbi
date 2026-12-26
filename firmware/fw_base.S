@@ -17,6 +17,14 @@
 #define BOOT_LOTTERY_ACQUIRED		1
 #define BOOT_STATUS_BOOT_HART_DONE	1
 
+/* OpenSBI firmware header */
+#define FW_HEADER_MAGIC_VALUE		0x4942534f /* ASCII string "OSBI" */
+#define FW_HEADER_VERSION		0x1
+#define FW_HEADER_SIZE			128
+#define FW_HEADER_FLAGS_OVERRIDE_A0	(1 << 0) /* override a0 with mhartid */
+#define FW_HEADER_FLAGS_OVERRIDE_A1	(1 << 1)
+#define FW_HEADER_FLAGS_OVERRIDE_A2	(1 << 2)
+
 .macro	MOV_3R __d0, __s0, __d1, __s1, __d2, __s2
 	add	\__d0, \__s0, zero
 	add	\__d1, \__s1, zero
@@ -33,8 +41,11 @@
 
 .macro CLEAR_MDT tmp
 #if __riscv_xlen == 32
+	lw	\tmp, _mstatush_present
+	beqz	\tmp, .Lskip_mdt_\@
 	li 	\tmp, MSTATUSH_MDT
 	csrc	CSR_MSTATUSH, \tmp
+.Lskip_mdt_\@:
 #else
 	li 	\tmp, MSTATUS_MDT
 	csrc	CSR_MSTATUS, \tmp
@@ -44,8 +55,95 @@
 	.section .entry, "ax", %progbits
 	.align 3
 	.globl _start
+	.globl _start_real
 	.globl _start_warm
 _start:
+	/*
+	 * OpenSBI firmware header
+	 *
+	 * Every OpenSBI firmware image starts with this fixed 128-byte
+	 * header. The layout is identical for RV32 and RV64 (and can be
+	 * extended for RV128 by using the reserved half of each override
+	 * field), so the previous booting stage can parse the header without
+	 * knowing the XLEN of the firmware upfront.
+	 *
+	 * Offset  Size  Field
+	 *   0x00     4  jump to _start_real
+	 *   0x04     4  magic ('OSBI')
+	 *   0x08     4  header version
+	 *   0x0c     4  firmware XLEN
+	 *   0x10     4  firmware size (_fw_end - _fw_start)
+	 *   0x14     4  flags (FW_HEADER_FLAGS_*)
+	 *   0x18     8  reserved
+	 *   0x20     8  override value for a1
+	 *   0x28     8  reserved (upper half of the a1 value on RV128)
+	 *   0x30     8  override value for a2
+	 *   0x38     8  reserved (upper half of the a2 value on RV128)
+	 *   0x40    64  reserved
+	 */
+_fw_header_jump:
+	/*
+	 * Must stay a 4-byte instruction so that the fields below are always
+	 * at a fixed offset. 'norvc' keeps the assembler from picking c.j and
+	 * 'norelax' keeps the linker from compressing it later on, which it
+	 * would otherwise happily do for a jump this short.
+	 */
+	.option push
+	.option norvc
+	.option norelax
+	j	_start_real
+	.option pop
+_fw_header_magic:
+	.word	FW_HEADER_MAGIC_VALUE
+_fw_header_version:
+	.word	FW_HEADER_VERSION
+_fw_header_xlen:
+	.word	__riscv_xlen
+_fw_header_size:
+	.word	(_fw_end - _fw_start)
+_fw_header_flags:
+	.word	0
+	.dword	0			/* reserved */
+_fw_header_override_a1:
+	.dword	0
+	.dword	0			/* reserved */
+_fw_header_override_a2:
+	.dword	0
+	.dword	0			/* reserved */
+	/* Reserved, pads the header up to FW_HEADER_SIZE bytes */
+	.fill	(FW_HEADER_SIZE - (. - _start)), 1, 0
+_start_real:
+	/*
+	 * Override a0, a1 and a2 with the values from the firmware header.
+	 *
+	 * This is for a previous booting stage which cannot pass the boot
+	 * arguments in registers, but can patch the firmware image before
+	 * jumping to it. Nothing is overridden when the previous booting
+	 * stage left the flags word alone, so the registers passed by all
+	 * existing booting stages are used as-is.
+	 *
+	 * This runs before relocation, so only PC-relative addressing is
+	 * used. t0, t1 and t2 are free to use here: the boot arguments live
+	 * in a0-a4 and every other register is reset further down the cold
+	 * boot path.
+	 */
+	lla	t0, _fw_header_flags
+	lw	t0, (t0)
+	andi	t1, t0, FW_HEADER_FLAGS_OVERRIDE_A0
+	beqz	t1, _skip_override_a0
+	csrr	a0, CSR_MHARTID
+_skip_override_a0:
+	andi	t1, t0, FW_HEADER_FLAGS_OVERRIDE_A1
+	beqz	t1, _skip_override_a1
+	lla	t2, _fw_header_override_a1
+	REG_L	a1, (t2)
+_skip_override_a1:
+	andi	t1, t0, FW_HEADER_FLAGS_OVERRIDE_A2
+	beqz	t1, _skip_override_a2
+	lla	t2, _fw_header_override_a2
+	REG_L	a2, (t2)
+_skip_override_a2:
+
 	/* Find preferred boot HART id */
 	MOV_3R	s0, a0, s1, a1, s2, a2
 	call	fw_boot_hart
@@ -106,6 +204,24 @@ _bss_zero:
 	REG_S	zero, (s4)
 	add	s4, s4, __SIZEOF_POINTER__
 	blt	s4, s5, _bss_zero
+
+#if __riscv_xlen == 32
+	/*
+	 * mstatush only exists since privileged spec v1.12. Without it the
+	 * csrc traps to 1: and _mstatush_present stays zero. Such a hart
+	 * has no Smdbltrp (MDT lives in mstatush on RV32), so there is no
+	 * MDT to clear.
+	 */
+	lla	s4, 1f
+	csrw	CSR_MTVEC, s4
+	li	t0, MSTATUSH_MDT
+	csrc	CSR_MSTATUSH, t0
+	lla	t0, _mstatush_present
+	li	s4, 1
+	sw	s4, (t0)
+	.align	3
+1:
+#endif
 
 	/* Setup temporary trap handler */
 	lla	s4, _start_hang
@@ -313,6 +429,17 @@ _wait_for_boot_hart:
 	div	t2, t2, zero
 	div	t2, t2, zero
 	bne	t0, t1, _wait_for_boot_hart
+	/*
+	 * Acquire: order the _boot_status load above before every later
+	 * load (platform.hart_count, platform.hart_index2id, the scratch
+	 * space, ...).  The boot hart publishes with "fence rw, rw" before
+	 * its store to _boot_status, but without a matching acquire here
+	 * RVWMO lets a waiting hart that saw BOOT_STATUS_BOOT_HART_DONE
+	 * still read pre-relocation values, e.g. the unrelocated
+	 * platform.hart_index2id pointer, and fault through it before
+	 * mtvec is set.
+	 */
+	fence	r, rw
 
 _start_warm:
 	/* Reset all registers except ra, a0, a1, a2, a3 and a4 for non-boot HART */
@@ -364,6 +491,9 @@ _start_warm:
 	/* update the mscratch */
 	csrw	CSR_MSCRATCH, tp
 
+	/* Clear trap_context in scratch space */
+	REG_S	zero, SBI_SCRATCH_TRAP_CONTEXT_OFFSET(tp)
+
 	/* Setup stack */
 	add	sp, tp, zero
 
@@ -393,6 +523,10 @@ _boot_lottery:
 	RISCV_PTR	0
 _boot_status:
 	RISCV_PTR	0
+#if __riscv_xlen == 32
+_mstatush_present:
+	.word	0
+#endif
 
 	.section .entry, "ax", %progbits
 	.align 3
@@ -868,7 +1002,7 @@ _reset_regs:
 	.globl __stack_chk_fail
 	.type __stack_chk_fail, %function
 __stack_chk_fail:
-	la	a0, .Lstack_corrupt_msg
+	lla	a0, .Lstack_corrupt_msg
 	call	sbi_panic
 
 #ifdef FW_FDT_PATH
