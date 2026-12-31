@@ -189,7 +189,7 @@ static int __mpxy_send_message(struct sbi_mpxy_channel *channel,
 		return SBI_EFAIL;
 
 	if (ack_len) {
-		/** MPXY buffer cannnot hold service min response data */
+		/** MPXY buffer cannot hold service min response data */
 		if (rx_max_len < srv->min_rx_len)
 			return SBI_EFAIL;
 
@@ -357,11 +357,11 @@ static int __mpxy_rpmi_init(const struct mpxy_rpmi_data *data,
 	 */
 	rmb->channel.attrs.msg_data_maxlen = max_data_len;
 	/*
-	 * RPMI message send timeout(milliseconds)
+	 * RPMI message send timeout(MPXY attribute in microseconds)
 	 * same for all service groups
 	 */
-	rmb->channel.attrs.msg_send_timeout = tx_tout;
-	rmb->channel.attrs.msg_completion_timeout = tx_tout + rx_tout;
+	rmb->channel.attrs.msg_send_timeout = tx_tout * 1000;
+	rmb->channel.attrs.msg_completion_timeout = (tx_tout + rx_tout) * 1000;
 
 	/* RPMI service group attributes */
 	rmb->msgprot_attrs.servicegrp_id = data->servicegrp_id;
